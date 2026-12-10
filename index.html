@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gate Opener</title>
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Gate">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Gate Opener</h1>
+    <button id="settingsBtn" class="icon-btn" aria-label="Settings">⚙︎</button>
+  </header>
+
+  <main id="home">
+    <div id="gates"></div>
+    <p id="empty" class="hint" hidden>
+      No gates yet. Tap <strong>⚙︎</strong> to add one.
+    </p>
+  </main>
+
+  <section id="settings" hidden>
+    <h2>Gates</h2>
+    <ul id="gateList"></ul>
+    <button id="addGate" class="secondary">+ Add gate</button>
+
+    <form id="gateForm" hidden>
+      <h3 id="formTitle">Add gate</h3>
+      <label>Name
+        <input name="name" required placeholder="Main gate">
+      </label>
+      <label>URL the button sends
+        <input name="url" required type="url" inputmode="url"
+               placeholder="https://gate.example.com/open.gif?gate=1&amp;token=...">
+      </label>
+      <p id="httpWarn" class="warn" hidden>
+        This address starts with <code>http://</code>. Phones usually block
+        <code>http://</code> requests from an <code>https://</code> app, so it may not work.
+      </p>
+      <label>How to send it
+        <select name="method">
+          <option value="image">GET as image (for .gif URLs, most compatible)</option>
+          <option value="get">GET</option>
+          <option value="post-form">POST form data</option>
+          <option value="post-json">POST JSON (server must allow CORS)</option>
+        </select>
+      </label>
+      <label id="bodyLabel" hidden>Data to send
+        <textarea name="body" rows="3" placeholder='gate=1&amp;action=open   or   {"gate":1}'></textarea>
+      </label>
+      <div class="row">
+        <button type="submit">Save</button>
+        <button type="button" id="cancelForm" class="secondary">Cancel</button>
+        <button type="button" id="deleteGate" class="danger" hidden>Delete</button>
+      </div>
+    </form>
+
+    <h2>Share setup</h2>
+    <p class="hint">
+      Make a link that adds these gates to another phone. The link contains the
+      gate URLs and any tokens in them, so only send it to people who may open the gates.
+    </p>
+    <button id="shareSetup" class="secondary">Copy setup link</button>
+
+    <button id="closeSettings">Done</button>
+  </section>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
