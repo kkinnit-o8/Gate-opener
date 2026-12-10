@@ -1,3 +1,5 @@
 # Holds the gate password - never commit it
 bridge/config.json
 __pycache__/
+hotkey/gate.pid
+gate_log.txt

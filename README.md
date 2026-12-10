@@ -30,8 +30,12 @@ does: it logs in and sends `ManualReleaseCheckpoint` twice.
    `Phone relay connected. Waiting for button presses.`
    NumPad `/` and `*` keep working as before.
 
-To start it with Windows, put a shortcut to `gate_hotkey.py` in the Startup folder
-(press Win+R and type `shell:startup`).
+**Start with Windows, no console window:** right-click `Start Gate.vbs` →
+**Create shortcut**, then move the shortcut into the Startup folder (Win+R →
+`shell:startup`). Double-click `Start Gate.vbs` once to start it now.
+- Output goes to `gate_log.txt` in the repo folder (it also holds the pairing link).
+- Only one copy runs; starting it again does nothing.
+- In this hidden mode Esc does **not** stop it. Use `Stop Gate.vbs`.
 
 ## 2. Each phone (once)
 

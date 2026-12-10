@@ -3,7 +3,7 @@ Background hotkey gate opener / closer.
 
     NumPad "/"  -> open the gate  (login + ManualReleaseCheckpoint twice)
     NumPad "*"  -> close the gate (the close command set in config.json)
-    Esc         -> quit
+    Esc         -> quit (only when run in a console window, not with --background)
 
 While it runs, the phone app's button also works: the script keeps an outgoing
 connection to the ntfy.sh relay (see bridge/phone_relay.py), so it works with
@@ -24,8 +24,15 @@ Or do one action without the keyboard listener (handy for testing):
     python gate_hotkey.py --open
     python gate_hotkey.py --close
     python gate_hotkey.py --pair     # only show the phone pairing link
+
+Hidden, with no console window (this is what "Start Gate.vbs" does):
+    python gate_hotkey.py --background
+In that mode Esc does nothing, only one copy runs at a time, and
+"Stop Gate.vbs" stops it.
 """
 
+import os
+import socket
 import sys
 import threading
 from pathlib import Path
@@ -78,8 +85,26 @@ def run(action, cfg):
     return result["ok"], result["message"]
 
 
+PID_FILE = Path(__file__).resolve().parent / "gate.pid"
+SINGLE_INSTANCE_PORT = 47613  # a local port held while the script runs
+
+
+def claim_single_instance():
+    """Return a socket that stays open while this copy runs, or None if
+    another copy already runs (it holds the port)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", SINGLE_INSTANCE_PORT))
+        s.listen(1)
+    except OSError:
+        s.close()
+        return None
+    return s
+
+
 def main():
     cfg = gate_bridge.load_config()
+    background = "--background" in sys.argv
 
     if "--pair" in sys.argv:
         phone_relay.print_pairing(cfg["app_key"])
@@ -88,6 +113,12 @@ def main():
     if "--open" in sys.argv or "--close" in sys.argv:
         ok, _ = run("open" if "--open" in sys.argv else "close", cfg)
         sys.exit(0 if ok else 1)
+
+    lock = claim_single_instance()
+    if lock is None:
+        print("The gate script is already running. Not starting a second copy.")
+        return
+    PID_FILE.write_text(str(os.getpid()))
 
     # Phone app: listen for button presses through the relay, in the background.
     phone_relay.print_pairing(cfg["app_key"])
@@ -104,15 +135,26 @@ def main():
             start("open")
         elif vk == NUMPAD_MULTIPLY_VK:
             start("close")
-        elif key == pynput_keyboard.Key.esc:
+        elif key == pynput_keyboard.Key.esc and not background:
             return False  # stops the listener
 
     if not cfg.get("close_type"):
         print("Note: the close command is not set up yet, so NumPad * will only "
               "report that. See the README.")
-    print('Listening: NumPad "/" opens, NumPad "*" closes, Esc quits.')
-    with pynput_keyboard.Listener(on_press=on_press) as listener:
-        listener.join()
+    if background:
+        print('Listening: NumPad "/" opens, NumPad "*" closes. '
+              'Stop with "Stop Gate.vbs".')
+    else:
+        print('Listening: NumPad "/" opens, NumPad "*" closes, Esc quits.')
+    try:
+        with pynput_keyboard.Listener(on_press=on_press) as listener:
+            listener.join()
+    finally:
+        try:
+            PID_FILE.unlink()
+        except OSError:
+            pass
+        lock.close()
     print("Exiting.")
 
 
