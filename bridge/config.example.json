@@ -6,6 +6,8 @@
   "checkpoint_id": "383582211",
   "timeout_sec": 6,
   "double_release_delay_sec": 0.1,
+  "close_type": "",
+  "close_msg": {"CheckpointId": "{checkpoint_id}"},
   "app_key": "",
   "port": 8787,
   "allowed_origins": ["https://kkinnit-o8.github.io"]

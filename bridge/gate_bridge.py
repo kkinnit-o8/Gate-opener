@@ -121,25 +121,33 @@ def send_release(ws, n, cfg):
     return bool(resp and resp.get("Msg") is True)
 
 
+def connect_and_login(cfg):
+    """Connect to the gate system and log in. Returns the socket, or None if refused."""
+    ws = websocket.create_connection(cfg["ws_url"], timeout=cfg["timeout_sec"],
+                                     origin=cfg["origin"])
+    login_id = ws_id(1)
+    ws.send(json.dumps({
+        "Id": login_id,
+        "Msg": {"User": cfg["user"], "Password": cfg["password"],
+                "TransmitPreviousEvents": False},
+        "Type": "Login",
+    }))
+    login = recv_until(ws, login_id, "Login", cfg["timeout_sec"])
+    if not login or login.get("Msg") is not True:
+        ws.close()
+        return None
+    return ws
+
+
 def open_gate(cfg):
     """Returns (http_status, result_dict)."""
     if not _gate_lock.acquire(blocking=False):
-        return 409, {"ok": False, "message": "Already opening"}
+        return 409, {"ok": False, "message": "Already busy"}
     try:
-        ws = websocket.create_connection(cfg["ws_url"], timeout=cfg["timeout_sec"],
-                                         origin=cfg["origin"])
+        ws = connect_and_login(cfg)
+        if ws is None:
+            return 502, {"ok": False, "message": "Gate login rejected or timed out"}
         try:
-            login_id = ws_id(1)
-            ws.send(json.dumps({
-                "Id": login_id,
-                "Msg": {"User": cfg["user"], "Password": cfg["password"],
-                        "TransmitPreviousEvents": False},
-                "Type": "Login",
-            }))
-            login = recv_until(ws, login_id, "Login", cfg["timeout_sec"])
-            if not login or login.get("Msg") is not True:
-                return 502, {"ok": False, "message": "Gate login rejected or timed out"}
-
             ok1 = send_release(ws, 2, cfg)
             time.sleep(cfg["double_release_delay_sec"])
             ok2 = send_release(ws, 3, cfg)
@@ -151,6 +159,39 @@ def open_gate(cfg):
             return 502, {"ok": False, "confirmed": 0, "message": "Release not confirmed"}
         return 200, {"ok": True, "confirmed": confirmed,
                      "message": "Gate opened" if confirmed == 2 else "Only one release confirmed"}
+    except Exception as e:
+        return 502, {"ok": False, "message": f"Could not reach the gate: {e}"}
+    finally:
+        _gate_lock.release()
+
+
+def close_gate(cfg):
+    """Send the close command from config.json ("close_type" and "close_msg").
+
+    The close command isn't in the original hotkey script, so it has to be copied
+    from the gate's web page first (see the README). Returns (http_status, result).
+    """
+    close_type = cfg.get("close_type")
+    if not close_type:
+        return 501, {"ok": False, "message": "Close command not set up (close_type in config.json)"}
+    if not _gate_lock.acquire(blocking=False):
+        return 409, {"ok": False, "message": "Already busy"}
+    try:
+        ws = connect_and_login(cfg)
+        if ws is None:
+            return 502, {"ok": False, "message": "Gate login rejected or timed out"}
+        try:
+            # Fill in {checkpoint_id} wherever it appears in the copied message.
+            msg = json.loads(json.dumps(cfg.get("close_msg", {}))
+                             .replace("{checkpoint_id}", cfg["checkpoint_id"]))
+            close_id = ws_id(2)
+            ws.send(json.dumps({"Id": close_id, "Msg": msg, "Type": close_type}))
+            resp = recv_until(ws, close_id, close_type, cfg["timeout_sec"])
+        finally:
+            ws.close()
+        if resp and resp.get("Msg") is True:
+            return 200, {"ok": True, "message": "Gate closing"}
+        return 502, {"ok": False, "message": "Close not confirmed"}
     except Exception as e:
         return 502, {"ok": False, "message": f"Could not reach the gate: {e}"}
     finally:

@@ -1,324 +1,132 @@
-// Gate Opener PWA
-// Gates are stored only on this phone (localStorage), never in the repository,
-// so tokens in gate URLs are not published with the site.
+// Gate Opener: one button that asks the gate computer to open the gate.
+//
+// The gate computer (gate_hotkey.py) waits on the ntfy.sh relay. Pressing the
+// button posts a signed "open" message there; the computer opens the gate and
+// posts back the answer. See bridge/phone_relay.py for the other side.
+//
+// The app key comes from the pairing link (…/gate-opener/#k=KEY) printed by
+// gate_hotkey.py. It's kept on this phone only and never sent anywhere: messages
+// are only signed with it.
 
-const STORAGE_KEY = "gate-opener.gates";
-const TIMEOUT_MS = 10000;
+const RELAY = "https://ntfy.sh";
+const KEY_STORAGE = "gate-opener.key";
+const ANSWER_TIMEOUT_MS = 25000;
 
-const $ = (sel) => document.querySelector(sel);
+const btn = document.getElementById("gateBtn");
+const statusEl = document.getElementById("status");
 
 // ---------------------------------------------------------------------------
-// Storage
+// Key from the pairing link
 // ---------------------------------------------------------------------------
 
-function loadGates() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
-  } catch {
-    return [];
+function getKey() {
+  const m = location.hash.match(/[#&]k=([\w-]+)/);
+  if (m) {
+    localStorage.setItem(KEY_STORAGE, m[1]);
+    return m[1];
   }
-}
-
-function saveGates(gates) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(gates));
+  const saved = localStorage.getItem(KEY_STORAGE);
+  if (saved) {
+    // Keep the key in the address too: on iPhone the home-screen app gets its
+    // own storage, so it reads the key from the address it was saved with.
+    history.replaceState(null, "", location.pathname + "#k=" + saved);
+  }
+  return saved;
 }
 
 // ---------------------------------------------------------------------------
-// Sending the gate request
+// Signing (must match phone_relay.py)
 // ---------------------------------------------------------------------------
 
-// Load the URL as an image. Browsers allow this to any site without CORS,
-// which is why many gate systems use a .gif URL as their "open" command.
-function sendAsImage(url) {
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+async function sha256Hex(text) {
+  return hex(await crypto.subtle.digest("SHA-256", enc.encode(text)));
+}
+
+async function topic(key, kind) {
+  return "go" + (await sha256Hex(`gate-opener-${kind}:${key}`)).slice(0, 40);
+}
+
+async function hmacHex(key, text) {
+  const k = await crypto.subtle.importKey("raw", enc.encode(key),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, enc.encode(text)));
+}
+
+// ---------------------------------------------------------------------------
+// Pressing the button
+// ---------------------------------------------------------------------------
+
+// Start listening for the answer first, then send the command.
+function waitForAnswer(key, replyTopic, nonce, ready) {
   return new Promise((resolve) => {
-    const img = new Image();
-    const timer = setTimeout(() => resolve("unknown"), TIMEOUT_MS);
-    img.onload = () => { clearTimeout(timer); resolve("ok"); };
-    // onerror also fires when the server answered with something that is not
-    // an image, so the gate may still have opened.
-    img.onerror = () => { clearTimeout(timer); resolve("unknown"); };
-    const sep = url.includes("?") ? "&" : "?";
-    img.src = url + sep + "_t=" + Date.now(); // avoid cached responses
+    const es = new EventSource(`${RELAY}/${replyTopic}/sse`);
+    const finish = (answer) => { clearTimeout(timer); es.close(); resolve(answer); };
+    const timer = setTimeout(() => finish({ ok: false, timeout: true }), ANSWER_TIMEOUT_MS);
+    let sent = false;
+    es.onopen = () => { if (!sent) { sent = true; ready(); } }; // send once, even if it reconnects
+    es.onmessage = async (e) => {
+      try {
+        const { p, s } = JSON.parse(JSON.parse(e.data).message);
+        if (s !== (await hmacHex(key, p))) return; // not from the gate computer
+        const answer = JSON.parse(p);
+        if (answer.n === nonce) finish({ ok: answer.ok, message: answer.m });
+      } catch { /* ignore other messages */ }
+    };
   });
 }
 
-async function sendWithFetch(gate) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  const opts = { method: "GET", mode: "no-cors", cache: "no-store", signal: controller.signal };
+async function press(key, action) {
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(12)));
+  const payload = JSON.stringify({ a: action, t: Date.now(), n: nonce });
+  const body = JSON.stringify({ p: payload, s: await hmacHex(key, payload) });
+  const [cmdTopic, replyTopic] = await Promise.all([topic(key, "cmd"), topic(key, "reply")]);
 
-  if (gate.method === "post-form") {
-    opts.method = "POST";
-    opts.headers = { "Content-Type": "application/x-www-form-urlencoded" };
-    opts.body = gate.body || "";
-  } else if (gate.method === "post-json") {
-    opts.method = "POST";
-    opts.mode = "cors"; // JSON needs the server to allow cross-site requests
-    opts.headers = { "Content-Type": "application/json" };
-    opts.body = gate.body || "{}";
-  }
-
-  try {
-    const res = await fetch(gate.url, opts);
-    // In no-cors mode the answer is hidden from us: we only know it was sent.
-    if (res.type === "opaque") return "sent";
-    return res.ok ? "ok" : "fail";
-  } catch {
-    return "fail";
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Ask gate_bridge.py to open the gate. It answers whether the gate confirmed it.
-async function sendToBridge(gate) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000); // login + 2 releases
-  try {
-    const res = await fetch(gate.url.replace(/\/+$/, "") + "/open", {
-      method: "POST",
-      mode: "cors",
-      cache: "no-store",
-      headers: { "X-Gate-Key": gate.key || "" },
-      signal: controller.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    return { result: data.ok ? "ok" : "fail", message: data.message };
-  } catch {
-    return { result: "fail", message: "Could not reach the bridge. Are you on the right Wi-Fi?" };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function sendGate(gate) {
-  if (gate.method === "bridge") return sendToBridge(gate);
-  const result = gate.method === "image" ? await sendAsImage(gate.url) : await sendWithFetch(gate);
-  return { result };
-}
-
-// ---------------------------------------------------------------------------
-// Home screen
-// ---------------------------------------------------------------------------
-
-function renderHome() {
-  const gates = loadGates();
-  const box = $("#gates");
-  box.innerHTML = "";
-  box.classList.toggle("many", gates.length > 1);
-  $("#empty").hidden = gates.length > 0;
-
-  gates.forEach((gate) => {
-    const btn = document.createElement("button");
-    btn.className = "gate-btn";
-    btn.textContent = gates.length > 1 ? gate.name : "Open " + gate.name;
-    btn.addEventListener("click", () => openGate(gate, btn));
-    box.appendChild(btn);
+  let sendError = null;
+  const answer = await waitForAnswer(key, replyTopic, nonce, async () => {
+    try {
+      const res = await fetch(`${RELAY}/${cmdTopic}`, { method: "POST", body });
+      if (!res.ok) throw new Error(res.status);
+    } catch (e) {
+      sendError = e;
+    }
   });
+  if (sendError && answer.timeout) return { ok: false, message: "No internet connection." };
+  if (answer.timeout) {
+    return { ok: false, message: "No answer from the gate computer. Is it on and running gate_hotkey.py?" };
+  }
+  return answer;
 }
 
-async function openGate(gate, btn) {
+function setStatus(text, kind = "") {
+  statusEl.textContent = text;
+  statusEl.className = "status " + kind;
+}
+
+async function onPress(key) {
   if (btn.classList.contains("busy")) return; // ignore double taps
   btn.classList.remove("ok", "fail");
   btn.classList.add("busy");
+  btn.textContent = "Opening…";
+  setStatus("");
   navigator.vibrate?.(30);
 
-  const { result, message } = await sendGate(gate);
+  const result = await press(key, "open");
 
   btn.classList.remove("busy");
-  if (result === "fail") {
-    btn.classList.add("fail");
-    navigator.vibrate?.([80, 60, 80]);
-    toast(message ? gate.name + ": " + message : "Could not reach " + gate.name + ". Check your connection.");
-    setTimeout(() => btn.classList.remove("fail"), 2500);
-  } else {
-    void btn.offsetWidth; // restart the animation
+  btn.textContent = "Open gate";
+  void btn.offsetWidth; // restart the animation
+  if (result.ok) {
     btn.classList.add("ok");
     navigator.vibrate?.(60);
-    toast(message ? gate.name + ": " + message + (result === "ok" ? " ✓" : "")
-                  : result === "ok" ? gate.name + " opening ✓" : "Sent to " + gate.name);
-  }
-}
-
-let toastTimer;
-function toast(msg) {
-  const el = $("#toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2500);
-}
-
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
-
-let editingIndex = null;
-
-function showSettings(show) {
-  $("#settings").hidden = !show;
-  $("#home").hidden = show;
-  $("#settingsBtn").hidden = show;
-  if (show) renderGateList(); else { hideForm(); renderHome(); }
-}
-
-function renderGateList() {
-  const list = $("#gateList");
-  list.innerHTML = "";
-  loadGates().forEach((gate, i) => {
-    const li = document.createElement("li");
-    const info = document.createElement("div");
-    const name = document.createElement("strong");
-    name.textContent = gate.name;
-    const url = document.createElement("div");
-    url.className = "url";
-    url.textContent = gate.url.replace(/(token|key|password|pass|pwd)=[^&]*/gi, "$1=•••");
-    info.append(name, url);
-
-    const actions = document.createElement("div");
-    actions.className = "actions";
-    actions.append(
-      smallBtn("↑", () => moveGate(i, -1), i === 0),
-      smallBtn("Edit", () => showForm(i))
-    );
-    li.append(info, actions);
-    list.appendChild(li);
-  });
-}
-
-function smallBtn(label, onClick, disabled = false) {
-  const b = document.createElement("button");
-  b.className = "secondary";
-  b.textContent = label;
-  b.disabled = disabled;
-  b.addEventListener("click", onClick);
-  return b;
-}
-
-function moveGate(i, dir) {
-  const gates = loadGates();
-  const [g] = gates.splice(i, 1);
-  gates.splice(i + dir, 0, g);
-  saveGates(gates);
-  renderGateList();
-}
-
-function showForm(index = null) {
-  editingIndex = index;
-  const form = $("#gateForm");
-  const gate = index === null
-    ? { name: "", url: "", method: "bridge", body: "", key: "" }
-    : loadGates()[index];
-  form.name.value = gate.name;
-  form.url.value = gate.url;
-  form.method.value = gate.method;
-  form.body.value = gate.body || "";
-  form.key.value = gate.key || "";
-  $("#formTitle").textContent = index === null ? "Add gate" : "Edit gate";
-  $("#deleteGate").hidden = index === null;
-  updateFormHints();
-  form.hidden = false;
-  $("#addGate").hidden = true;
-  form.name.focus();
-}
-
-function hideForm() {
-  $("#gateForm").hidden = true;
-  $("#addGate").hidden = false;
-  editingIndex = null;
-}
-
-function updateFormHints() {
-  const form = $("#gateForm");
-  $("#bodyLabel").hidden = !form.method.value.startsWith("post");
-  $("#keyLabel").hidden = form.method.value !== "bridge";
-  // When the app is opened from the bridge itself, fill in its address.
-  if (form.method.value === "bridge" && !form.url.value && location.port === "8787") {
-    form.url.value = location.origin;
-  }
-  $("#httpWarn").hidden = !(location.protocol === "https:" && /^http:\/\//i.test(form.url.value.trim()));
-}
-
-function onSubmit(e) {
-  e.preventDefault();
-  const form = e.target;
-  const gate = {
-    name: form.name.value.trim(),
-    url: form.url.value.trim(),
-    method: form.method.value,
-    body: form.body.value.trim(),
-    key: form.key.value.trim(),
-  };
-  const gates = loadGates();
-  if (editingIndex === null) gates.push(gate); else gates[editingIndex] = gate;
-  saveGates(gates);
-  hideForm();
-  renderGateList();
-  toast("Saved");
-}
-
-function onDelete() {
-  if (editingIndex === null) return;
-  const gates = loadGates();
-  if (!confirm("Delete " + gates[editingIndex].name + "?")) return;
-  gates.splice(editingIndex, 1);
-  saveGates(gates);
-  hideForm();
-  renderGateList();
-}
-
-// ---------------------------------------------------------------------------
-// Setup links: #setup=<base64 JSON> adds gates to a new phone.
-// The part after # is never sent to the web server.
-// ---------------------------------------------------------------------------
-
-function encodeSetup(gates) {
-  const bytes = new TextEncoder().encode(JSON.stringify(gates));
-  let bin = "";
-  bytes.forEach((b) => (bin += String.fromCharCode(b)));
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function decodeSetup(text) {
-  const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-async function shareSetup() {
-  const gates = loadGates();
-  if (!gates.length) return toast("Add a gate first");
-  const link = location.origin + location.pathname + "#setup=" + encodeSetup(gates);
-  try {
-    await navigator.clipboard.writeText(link);
-    toast("Setup link copied");
-  } catch {
-    prompt("Copy this setup link:", link);
-  }
-}
-
-function importFromLink() {
-  const m = location.hash.match(/^#setup=(.+)$/);
-  if (!m) return;
-  history.replaceState(null, "", location.pathname); // remove it from the address bar
-  try {
-    const incoming = decodeSetup(m[1]);
-    if (!Array.isArray(incoming)) throw new Error();
-    const names = incoming.map((g) => g.name).join(", ");
-    if (!confirm("Add these gates to this phone?\n\n" + names)) return;
-    const gates = loadGates();
-    incoming.forEach((g) => {
-      if (!g || !g.name || !g.url) return;
-      const clean = { name: String(g.name), url: String(g.url),
-                      method: g.method || "image", body: g.body || "",
-                      key: g.key || "" };
-      const i = gates.findIndex((x) => x.name === clean.name);
-      if (i >= 0) gates[i] = clean; else gates.push(clean);
-    });
-    saveGates(gates);
-    toast("Gates added");
-  } catch {
-    toast("That setup link is not valid");
+    setStatus((result.message || "Gate opened") + " ✓", "ok");
+  } else {
+    btn.classList.add("fail");
+    navigator.vibrate?.([80, 60, 80]);
+    setStatus(result.message || "Didn't work", "fail");
+    setTimeout(() => btn.classList.remove("fail"), 2500);
   }
 }
 
@@ -326,18 +134,13 @@ function importFromLink() {
 // Start
 // ---------------------------------------------------------------------------
 
-$("#settingsBtn").addEventListener("click", () => showSettings(true));
-$("#closeSettings").addEventListener("click", () => showSettings(false));
-$("#addGate").addEventListener("click", () => showForm());
-$("#cancelForm").addEventListener("click", hideForm);
-$("#deleteGate").addEventListener("click", onDelete);
-$("#gateForm").addEventListener("submit", onSubmit);
-$("#gateForm").method.addEventListener("change", updateFormHints);
-$("#gateForm").url.addEventListener("input", updateFormHints);
-$("#shareSetup").addEventListener("click", shareSetup);
-
-importFromLink();
-renderHome();
+const key = getKey();
+if (key) {
+  btn.hidden = false;
+  btn.addEventListener("click", () => onPress(key));
+} else {
+  document.getElementById("notPaired").hidden = false;
+}
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js");
