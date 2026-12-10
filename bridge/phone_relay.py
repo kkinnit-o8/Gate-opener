@@ -25,7 +25,7 @@ import time
 import urllib.request
 
 RELAY = "https://ntfy.sh"
-APP_URL = "https://kkinnit-o8.github.io/gate-opener/"
+APP_URL = "https://kkinnit-o8.github.io/Gate-opener/"
 MAX_AGE_SEC = 120  # how old a button press may be (allows for clock differences)
 
 

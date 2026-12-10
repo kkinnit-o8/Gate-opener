@@ -49,7 +49,7 @@ To see the pairing link again: `python hotkey/gate_hotkey.py --pair`
 ## Publish with GitHub Pages (once)
 
 Settings → Pages → Source **Deploy from a branch**, branch **main**, folder **/ (root)**.
-The app is then at `https://kkinnit-o8.github.io/gate-opener/`.
+The app is then at `https://kkinnit-o8.github.io/Gate-opener/`.
 
 ## Security
 
