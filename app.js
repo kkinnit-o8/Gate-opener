@@ -70,8 +70,31 @@ async function sendWithFetch(gate) {
   }
 }
 
-function sendGate(gate) {
-  return gate.method === "image" ? sendAsImage(gate.url) : sendWithFetch(gate);
+// Ask gate_bridge.py to open the gate. It answers whether the gate confirmed it.
+async function sendToBridge(gate) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000); // login + 2 releases
+  try {
+    const res = await fetch(gate.url.replace(/\/+$/, "") + "/open", {
+      method: "POST",
+      mode: "cors",
+      cache: "no-store",
+      headers: { "X-Gate-Key": gate.key || "" },
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { result: data.ok ? "ok" : "fail", message: data.message };
+  } catch {
+    return { result: "fail", message: "Could not reach the bridge. Are you on the right Wi-Fi?" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendGate(gate) {
+  if (gate.method === "bridge") return sendToBridge(gate);
+  const result = gate.method === "image" ? await sendAsImage(gate.url) : await sendWithFetch(gate);
+  return { result };
 }
 
 // ---------------------------------------------------------------------------
@@ -100,19 +123,20 @@ async function openGate(gate, btn) {
   btn.classList.add("busy");
   navigator.vibrate?.(30);
 
-  const result = await sendGate(gate);
+  const { result, message } = await sendGate(gate);
 
   btn.classList.remove("busy");
   if (result === "fail") {
     btn.classList.add("fail");
     navigator.vibrate?.([80, 60, 80]);
-    toast("Could not reach " + gate.name + ". Check your connection.");
+    toast(message ? gate.name + ": " + message : "Could not reach " + gate.name + ". Check your connection.");
     setTimeout(() => btn.classList.remove("fail"), 2500);
   } else {
     void btn.offsetWidth; // restart the animation
     btn.classList.add("ok");
     navigator.vibrate?.(60);
-    toast(result === "ok" ? gate.name + " opening ✓" : "Sent to " + gate.name);
+    toast(message ? gate.name + ": " + message + (result === "ok" ? " ✓" : "")
+                  : result === "ok" ? gate.name + " opening ✓" : "Sent to " + gate.name);
   }
 }
 
@@ -183,12 +207,13 @@ function showForm(index = null) {
   editingIndex = index;
   const form = $("#gateForm");
   const gate = index === null
-    ? { name: "", url: "", method: "image", body: "" }
+    ? { name: "", url: "", method: "bridge", body: "", key: "" }
     : loadGates()[index];
   form.name.value = gate.name;
   form.url.value = gate.url;
   form.method.value = gate.method;
   form.body.value = gate.body || "";
+  form.key.value = gate.key || "";
   $("#formTitle").textContent = index === null ? "Add gate" : "Edit gate";
   $("#deleteGate").hidden = index === null;
   updateFormHints();
@@ -206,6 +231,11 @@ function hideForm() {
 function updateFormHints() {
   const form = $("#gateForm");
   $("#bodyLabel").hidden = !form.method.value.startsWith("post");
+  $("#keyLabel").hidden = form.method.value !== "bridge";
+  // When the app is opened from the bridge itself, fill in its address.
+  if (form.method.value === "bridge" && !form.url.value && location.port === "8787") {
+    form.url.value = location.origin;
+  }
   $("#httpWarn").hidden = !(location.protocol === "https:" && /^http:\/\//i.test(form.url.value.trim()));
 }
 
@@ -217,6 +247,7 @@ function onSubmit(e) {
     url: form.url.value.trim(),
     method: form.method.value,
     body: form.body.value.trim(),
+    key: form.key.value.trim(),
   };
   const gates = loadGates();
   if (editingIndex === null) gates.push(gate); else gates[editingIndex] = gate;
@@ -279,7 +310,8 @@ function importFromLink() {
     incoming.forEach((g) => {
       if (!g || !g.name || !g.url) return;
       const clean = { name: String(g.name), url: String(g.url),
-                      method: g.method || "image", body: g.body || "" };
+                      method: g.method || "image", body: g.body || "",
+                      key: g.key || "" };
       const i = gates.findIndex((x) => x.name === clean.name);
       if (i >= 0) gates[i] = clean; else gates.push(clean);
     });

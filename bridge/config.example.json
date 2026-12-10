@@ -1,0 +1,12 @@
+{
+  "ws_url": "ws://192.168.157.93:19094/",
+  "origin": "http://172.30.207.10",
+  "user": "PUT_GATE_USER_HERE",
+  "password": "PUT_GATE_PASSWORD_HERE",
+  "checkpoint_id": "383582211",
+  "timeout_sec": 6,
+  "double_release_delay_sec": 0.1,
+  "app_key": "",
+  "port": 8787,
+  "allowed_origins": ["https://kkinnit-o8.github.io"]
+}

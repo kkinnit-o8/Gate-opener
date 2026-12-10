@@ -1,0 +1,3 @@
+# Holds the gate password - never commit it
+bridge/config.json
+__pycache__/

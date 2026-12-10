@@ -44,14 +44,19 @@
       <p id="httpWarn" class="warn" hidden>
         This address starts with <code>http://</code>. Phones usually block
         <code>http://</code> requests from an <code>https://</code> app, so it may not work.
+        Open the app from the bridge's own address instead (<code>http://…:8787/</code>).
       </p>
       <label>How to send it
         <select name="method">
+          <option value="bridge">Gate bridge (the gate_bridge.py program)</option>
           <option value="image">GET as image (for .gif URLs, most compatible)</option>
           <option value="get">GET</option>
           <option value="post-form">POST form data</option>
           <option value="post-json">POST JSON (server must allow CORS)</option>
         </select>
+      </label>
+      <label id="keyLabel" hidden>App key (printed by gate_bridge.py)
+        <input name="key" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
       <label id="bodyLabel" hidden>Data to send
         <textarea name="body" rows="3" placeholder='gate=1&amp;action=open   or   {"gate":1}'></textarea>

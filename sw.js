@@ -2,7 +2,7 @@
 // It only caches this site's own files. Gate requests go to other sites and
 // are never cached or touched here.
 
-const CACHE = "gate-opener-v1";
+const CACHE = "gate-opener-v2";
 const FILES = [
   "./",
   "index.html",
