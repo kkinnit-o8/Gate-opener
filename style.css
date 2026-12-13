@@ -166,3 +166,8 @@ main {
 .not-paired h1 { color: var(--text); font-size: 1.4rem; margin-bottom: 8px; }
 .gate-btn.busy { animation: breathe 1.2s ease-in-out infinite; }
 @keyframes breathe { 50% { transform: scale(.96); } }
+
+.copy-link {
+  margin-top: 1.5rem; background: none; border: none; padding: .5rem;
+  color: var(--muted); font-size: .85rem; text-decoration: underline; cursor: pointer;
+}

@@ -12,6 +12,10 @@ const RELAY = "https://ntfy.sh";
 const KEY_STORAGE = "gate-opener.key";
 const ANSWER_TIMEOUT_MS = 25000;
 
+// Adding "&open" to the address (…/#k=KEY&open) presses the button as soon as
+// the page loads. That's the shortcut link: phone shortcuts open it.
+const AUTO_OPEN = /[#&]open(&|$)/.test(location.hash);
+
 const btn = document.getElementById("gateBtn");
 const statusEl = document.getElementById("status");
 
@@ -23,6 +27,8 @@ function getKey() {
   const m = location.hash.match(/[#&]k=([\w-]+)/);
   if (m) {
     localStorage.setItem(KEY_STORAGE, m[1]);
+    // Drop "&open" so a reload or going back doesn't open the gate again.
+    history.replaceState(null, "", location.pathname + "#k=" + m[1]);
     return m[1];
   }
   const saved = localStorage.getItem(KEY_STORAGE);
@@ -138,6 +144,21 @@ const key = getKey();
 if (key) {
   btn.hidden = false;
   btn.addEventListener("click", () => onPress(key));
+
+  const shortcutUrl = location.origin + location.pathname + "#k=" + key + "&open";
+  const copyBtn = document.getElementById("copyShortcut");
+  copyBtn.hidden = false;
+  copyBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(shortcutUrl);
+      copyBtn.textContent = "Shortcut link copied ✓";
+    } catch {
+      prompt("Copy this shortcut link:", shortcutUrl);
+    }
+    setTimeout(() => (copyBtn.textContent = "Copy shortcut link"), 3000);
+  });
+
+  if (AUTO_OPEN) onPress(key);
 } else {
   document.getElementById("notPaired").hidden = false;
 }
