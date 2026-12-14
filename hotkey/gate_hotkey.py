@@ -24,6 +24,7 @@ Or do one action without the keyboard listener (handy for testing):
     python gate_hotkey.py --open
     python gate_hotkey.py --close
     python gate_hotkey.py --pair     # only show the phone pairing link
+    python gate_hotkey.py --shortcut # set up the iPhone shortcut (Back Tap)
 
 Hidden, with no console window (this is what "Start Gate.vbs" does):
     python gate_hotkey.py --background
@@ -108,6 +109,11 @@ def main():
 
     if "--pair" in sys.argv:
         phone_relay.print_pairing(cfg["app_key"])
+        return
+
+    if "--shortcut" in sys.argv:
+        phone_relay.ensure_shortcut_key(cfg, gate_bridge.CONFIG_FILE)
+        phone_relay.print_shortcut_setup(cfg)
         return
 
     if "--open" in sys.argv or "--close" in sys.argv:

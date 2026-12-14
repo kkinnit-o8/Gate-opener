@@ -50,6 +50,27 @@ running the script, or the gate rejected the login.
 
 To see the pairing link again: `python hotkey/gate_hotkey.py --pair`
 
+## Optional: iPhone shortcut without the browser (Back Tap)
+
+The Shortcuts app (Snarveier) can open the gate by itself, without Safari, so
+you can put it on Back Tap or the Action button. The app and the NumPad keys work
+as before.
+
+1. On the gate computer, run:
+   ```
+   python hotkey/gate_hotkey.py --shortcut
+   ```
+   It makes a separate `shortcut_key` in `config.json` and prints the values
+   to paste into the shortcut. Then restart the script (`Stop Gate.vbs`, then
+   `Start Gate.vbs`).
+2. Build the shortcut on the iPhone with those values (the step-by-step guide
+   is in the chat that set this up).
+3. To switch shortcuts off, delete `shortcut_key` from `config.json` and restart
+   the script. The app keeps working.
+
+A shortcut message is signed with SHA-256 (Shortcuts can't do HMAC) and carries
+the time and a random number, so it can't be faked without the key or replayed.
+
 ## Publish with GitHub Pages (once)
 
 Settings → Pages → Source **Deploy from a branch**, branch **main**, folder **/ (root)**.
